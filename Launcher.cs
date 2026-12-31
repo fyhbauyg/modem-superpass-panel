@@ -20,8 +20,10 @@ static class Program
             Directory.CreateDirectory(dir);
             string scriptPath = Path.Combine(dir, "ModemSuperPassPanel.ps1");
             string helperPath = Path.Combine(dir, "modem-superpass.exe");
+            string autofillPath = Path.Combine(dir, "modem-autofill.exe");
             ExtractIfChanged("ModemSuperPassPanel.ps1", scriptPath);
             ExtractIfChanged("modem-superpass.exe", helperPath);
+            ExtractIfChanged("modem-autofill.exe", autofillPath);
 
             string psExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
                 @"System32\WindowsPowerShell\v1.0\powershell.exe");

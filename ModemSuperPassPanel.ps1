@@ -7,6 +7,15 @@ $ErrorActionPreference = 'Stop'
 $script:PanelDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $script:ConfigPath = Join-Path $script:PanelDir 'modem-panel-config.json'
 $script:HelperExe = Join-Path $script:PanelDir 'modem-superpass.exe'
+if (-not (Test-Path -LiteralPath $script:HelperExe)) {
+    $helperAlt = Join-Path $script:PanelDir 'build\modem-superpass.exe'
+    if (Test-Path -LiteralPath $helperAlt) { $script:HelperExe = $helperAlt }
+}
+$script:AutofillExe = Join-Path $script:PanelDir 'modem-autofill.exe'
+if (-not (Test-Path -LiteralPath $script:AutofillExe)) {
+    $autofillAlt = Join-Path $script:PanelDir 'build\modem-autofill.exe'
+    if (Test-Path -LiteralPath $autofillAlt) { $script:AutofillExe = $autofillAlt }
+}
 $script:Config = @{
     mac=''; ip=''; ifIndex=0; localIps=@(); neighborIps=@()
     inManagement=$false; baselineCaptured=$false; baselineDhcp=$true
@@ -398,6 +407,47 @@ function Invoke-OneClick {
     return [pscustomobject]@{ Ok=$true; IP=$found.IP; MAC=$mac; LocalIP=$found.LocalIP; Account=$account; Password=$password; Message='成功' }
 }
 
+function Open-ModemPage {
+    param([string]$IP, [string]$Account, [string]$Password)
+    $url = "http://{0}/html/login_CM.html" -f $IP
+    if ($script:AutofillExe -and (Test-Path -LiteralPath $script:AutofillExe)) {
+        try {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $script:AutofillExe
+            $psi.Arguments = "--url $url"
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.EnvironmentVariables['MODEM_AUTOFILL_ACCOUNT'] = $Account
+            $psi.EnvironmentVariables['MODEM_AUTOFILL_PASSWORD'] = $Password
+            $p = [System.Diagnostics.Process]::Start($psi)
+            if (-not $p.WaitForExit(70000)) {
+                try { $p.Kill() } catch { }
+                throw '自动填充浏览器超时'
+            }
+            $out = if ($null -ne $p.StandardOutput) { [string]$p.StandardOutput.ReadToEnd() } else { '' }
+            $err = if ($null -ne $p.StandardError) { [string]$p.StandardError.ReadToEnd() } else { '' }
+            if ($p.ExitCode -eq 0 -and $out -match 'FILLED') {
+                Write-PanelLog '已打开登录页，并自动填充超管账号和密码；在浏览器中点击「登录」即可。'
+                return $true
+            }
+            Write-PanelLog ("自动填充失败：" + $err.Trim())
+        } catch {
+            Write-PanelLog ("自动填充异常：" + $_.Exception.Message)
+        }
+    } else {
+        Write-PanelLog '未找到 modem-autofill.exe，改为用默认浏览器打开登录页。'
+    }
+    try {
+        Start-Process $url | Out-Null
+        Write-PanelLog '已用默认浏览器打开登录页（需手动粘贴超管账号和密码）。'
+    } catch {
+        Write-PanelLog ("打开浏览器失败：" + $_.Exception.Message)
+    }
+    return $false
+}
+
 function Invoke-NetworkCleanup {
     if (-not (Test-Admin)) { Write-PanelLog '需要管理员权限'; return $false }
     $adapter = $null
@@ -514,7 +564,7 @@ $title.ForeColor = [System.Drawing.Color]::FromArgb(26, 67, 117)
 $form.Controls.Add($title)
 
 $desc = New-Object System.Windows.Forms.Label
-$desc.Text = '把网线直接插到光猫：点「进入管理」自动设置 IP、读取超管密码并打开管理页；点「退出管理」恢复进入前的 DHCP/静态 IP。'
+$desc.Text = '把网线直接插到光猫：点「进入管理」自动设置 IP、读取超管密码并自动填充登录页；点「退出管理」恢复进入前的 DHCP/静态 IP。'
 $desc.Location = New-Object System.Drawing.Point(24, 55)
 $desc.Size = New-Object System.Drawing.Size(810, 28)
 $desc.ForeColor = [System.Drawing.Color]::FromArgb(70, 80, 95)
@@ -649,8 +699,14 @@ $btnGo.Add_Click({
             $script:LastResult = $res
             $btnCopy.Enabled = $true
             $script:StatusLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 100, 0)
-            try { Start-Process ("http://{0}/html/login_CM.html" -f $res.IP) | Out-Null } catch { Write-PanelLog ("打开浏览器失败：" + $_.Exception.Message) }
-            $script:StatusLabel.Text = '已进入管理：自动设置了光猫直连 IP、读取了超管密码并打开登录页；退出时点「退出管理」恢复网络。'
+            $script:StatusLabel.Text = '已进入管理：自动设置了光猫直连 IP、读取并填充了超管账号密码，正在打开登录页...'
+            [System.Windows.Forms.Application]::DoEvents()
+            $filled = Open-ModemPage -IP $res.IP -Account $res.Account -Password $res.Password
+            if ($filled) {
+                $script:StatusLabel.Text = '已进入管理：已自动填充超管账号密码并打开登录页，点击「登录」即可；退出时点「退出管理」恢复网络。'
+            } else {
+                $script:StatusLabel.Text = '已进入管理：已自动设置直连 IP；未能在浏览器自动填充时，请手动粘贴账号密码。退出时点「退出管理」恢复网络。'
+            }
         } else {
             $script:StatusLabel.ForeColor = [System.Drawing.Color]::FromArgb(170, 40, 40)
             $script:StatusLabel.Text = '失败：' + $res.Message
