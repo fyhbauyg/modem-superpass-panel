@@ -1,0 +1,14 @@
+# Local runtime cache (can contain device MAC/IP)
+modem-panel-config.json
+
+# Build outputs
+/build/
+/dist/
+/ModemSuperPassPanel.exe
+/modem-superpass.exe
+
+# Windows / editors
+Thumbs.db
+Desktop.ini
+*.user
+.vs/
